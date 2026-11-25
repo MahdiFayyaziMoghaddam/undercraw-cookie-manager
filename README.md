@@ -40,12 +40,11 @@ Web pages cannot read cookies for other origins from JavaScript. This extension 
 
 ### Components
 
-| Path              | Purpose                                                                                                     |
-| ----------------- | ----------------------------------------------------------------------------------------------------------- |
-| `manifest.json`   | Declares permissions, host access, service worker, content script injection, and icon.                      |
-| `content.js`      | Runs on `http://localhost:3000/*` at `document_start`. Bridges page messages to extension runtime and back. |
-| `background.js`   | MV3 service worker. Validates input, queries cookies, returns normalized results/errors.                    |
-| `assets/icon.png` | Extension icon.                                                                                             |
+| Path            | Purpose                                                                                                     |
+| --------------- | ----------------------------------------------------------------------------------------------------------- |
+| `manifest.json` | Declares permissions, host access, service worker, content script injection, and icon.                      |
+| `content.js`    | Runs on `http://localhost:3000/*` at `document_start`. Bridges page messages to extension runtime and back. |
+| `background.js` | MV3 service worker. Validates input, queries cookies, returns normalized results/errors.                    |
 
 ### Flow
 
@@ -207,8 +206,7 @@ Always check `error` before using `cookies`.
 
 ```text
 .
-├─ assets/
-│  └─ icon.png          # Extension icon
+├─ assets/              # Project assets
 ├─ background.js        # Service worker: cookie lookup + error handling
 ├─ content.js           # localhost bridge: window <-> runtime messaging
 └─ manifest.json        # Extension manifest (MV3)
