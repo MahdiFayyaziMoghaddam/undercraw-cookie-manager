@@ -1,8 +1,7 @@
 const DEFAULT_EVENTS = Object.freeze({
 	get: "UCM_GET",
 	set: "UCM_SET",
-	getResponse: "UCM_GET_RESPONSE",
-	setResponse: "UCM_SET_RESPONSE"
+	response: "UCM_RESPONSE"
 });
 
 const ALLOWED_ORIGIN = "http://localhost:3000";
@@ -33,9 +32,10 @@ function createRequestId() {
 	return globalThis.crypto?.randomUUID?.() || `ucm-${Date.now()}-${Math.random().toString(36).slice(2)}`;
 }
 
-function postResponse(targetOrigin, type, requestId, result) {
+function postResponse(targetOrigin, events, operation, requestId, result) {
 	window.postMessage({
-		type,
+		type: events.response,
+		operation,
 		requestId,
 		...result
 	}, targetOrigin);
@@ -63,8 +63,6 @@ window.addEventListener("message", (event) => {
 		? message.requestId
 		: createRequestId();
 
-	const responseType = operation === "GET" ? events.getResponse : events.setResponse;
-
 	chrome.runtime.sendMessage({
 		type: `UCM_${operation}`,
 		url: message.url,
@@ -74,7 +72,7 @@ window.addEventListener("message", (event) => {
 		const runtimeError = chrome.runtime.lastError?.message;
 
 		if (runtimeError) {
-			postResponse(event.origin, responseType, requestId, {
+			postResponse(event.origin, events, operation, requestId, {
 				success: false,
 				error: runtimeError
 			});
@@ -82,13 +80,13 @@ window.addEventListener("message", (event) => {
 		}
 
 		if (!response || typeof response !== "object") {
-			postResponse(event.origin, responseType, requestId, {
+			postResponse(event.origin, events, operation, requestId, {
 				success: false,
 				error: "invalid_extension_response"
 			});
 			return;
 		}
 
-		postResponse(event.origin, responseType, requestId, response);
+		postResponse(event.origin, events, operation, requestId, response);
 	});
 });
