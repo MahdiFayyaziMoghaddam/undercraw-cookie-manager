@@ -20,7 +20,7 @@
 - Set cookies with Chrome's supported cookie attributes.
 - Receive complete cookie objects, including metadata.
 - Keep a convenient serialized `name=value; ...` cookie string when needed.
-- Customize request and response event names per message.
+- Customize GET, SET, and shared response event names per message.
 - Correlate concurrent requests with `requestId`.
 - Structured success and error responses.
 - No dependencies, build step, or external server required.
@@ -49,7 +49,7 @@ Local app (localhost:3000)
        │
        ▼
    content.js
-       │ UCM_GET_RESPONSE / UCM_SET_RESPONSE
+       │ UCM_RESPONSE
        ▼
 Local app (localhost:3000)
 ```
@@ -73,7 +73,7 @@ const requestId = crypto.randomUUID();
 
 function onMessage(event) {
   if (event.source !== window) return;
-  if (event.data?.type !== "UCM_GET_RESPONSE") return;
+  if (event.data?.type !== "UCM_RESPONSE" || event.data.operation !== "GET") return;
   if (event.data.requestId !== requestId) return;
 
   window.removeEventListener("message", onMessage);
@@ -105,7 +105,8 @@ A successful GET response contains both the full cookie objects and a serialized
 
 ```js
 {
-  type: "UCM_GET_RESPONSE",
+  type: "UCM_RESPONSE",
+  operation: "GET",
   requestId: "your-request-id",
   success: true,
   cookies: [
@@ -131,7 +132,7 @@ const requestId = crypto.randomUUID();
 
 function onMessage(event) {
   if (event.source !== window) return;
-  if (event.data?.type !== "UCM_SET_RESPONSE") return;
+  if (event.data?.type !== "UCM_RESPONSE" || event.data.operation !== "GET") return;
   if (event.data.requestId !== requestId) return;
 
   window.removeEventListener("message", onMessage);
@@ -172,17 +173,14 @@ This helper supports both operations, custom event names, and concurrent calls:
 const DEFAULT_EVENTS = {
   get: "UCM_GET",
   set: "UCM_SET",
-  getResponse: "UCM_GET_RESPONSE",
-  setResponse: "UCM_SET_RESPONSE"
+  response: "UCM_RESPONSE"
 };
 
 function cookieManagerRequest(operation, payload, events = {}) {
   const names = { ...DEFAULT_EVENTS, ...events };
   const requestId = crypto.randomUUID();
   const requestType = operation === "get" ? names.get : names.set;
-  const responseType = operation === "get"
-    ? names.getResponse
-    : names.setResponse;
+  const responseType = names.response;
 
   return new Promise((resolve, reject) => {
     const timeout = setTimeout(() => {
@@ -193,6 +191,7 @@ function cookieManagerRequest(operation, payload, events = {}) {
     function onMessage(event) {
       if (event.source !== window) return;
       if (event.data?.type !== responseType) return;
+      if (event.data.operation !== operation.toUpperCase()) return;
       if (event.data.requestId !== requestId) return;
 
       clearTimeout(timeout);
@@ -244,8 +243,7 @@ Event names can be overridden on each request. The defaults remain available for
 const events = {
   get: "MY_COOKIE_GET",
   set: "MY_COOKIE_SET",
-  getResponse: "MY_COOKIE_GET_RESULT",
-  setResponse: "MY_COOKIE_SET_RESULT"
+  response: "MY_COOKIE_RESULT"
 };
 
 const result = await cookieManagerRequest("get", {
@@ -253,7 +251,7 @@ const result = await cookieManagerRequest("get", {
 }, events);
 ```
 
-All four event names must be strings containing uppercase letters, numbers, and underscores, and must start with a letter. Names are limited to 64 characters.
+All three event names must be strings containing uppercase letters, numbers, and underscores, and must start with a letter. Names are limited to 64 characters.
 
 ## API reference
 
@@ -311,7 +309,8 @@ GET success:
 
 ```js
 {
-  type: "UCM_GET_RESPONSE",
+  type: "UCM_RESPONSE",
+  operation: "GET",
   requestId: "get-1",
   success: true,
   cookies: [],
@@ -324,7 +323,8 @@ SET success:
 
 ```js
 {
-  type: "UCM_SET_RESPONSE",
+  type: "UCM_RESPONSE",
+  operation: "SET",
   requestId: "set-1",
   success: true,
   cookie: {},
@@ -336,7 +336,8 @@ Error:
 
 ```js
 {
-  type: "UCM_SET_RESPONSE",
+  type: "UCM_RESPONSE",
+  operation: "SET",
   requestId: "set-1",
   success: false,
   error: "invalid_url"
