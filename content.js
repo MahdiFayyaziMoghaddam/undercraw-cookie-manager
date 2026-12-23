@@ -1,4 +1,4 @@
-const DEFAULT_EVENTS = Object.freeze({
+const EVENTS = Object.freeze({
 	get: "UCM_GET",
 	set: "UCM_SET",
 	response: "UCM_RESPONSE"
@@ -7,15 +7,15 @@ const DEFAULT_EVENTS = Object.freeze({
 const ALLOWED_ORIGIN = "http://localhost:3000";
 
 function getEvents(value) {
-	if (value === undefined) return DEFAULT_EVENTS;
+	if (value === undefined) return EVENTS;
 
 	if (!value || typeof value !== "object" || Array.isArray(value)) {
 		return null;
 	}
 
-	const events = { ...DEFAULT_EVENTS };
+	const events = { ...EVENTS };
 
-	for (const key of Object.keys(DEFAULT_EVENTS)) {
+	for (const key of Object.keys(EVENTS)) {
 		if (value[key] === undefined) continue;
 
 		if (typeof value[key] !== "string" || !/^[A-Z][A-Z0-9_]{0,63}$/.test(value[key])) {
@@ -38,38 +38,40 @@ window.addEventListener("message", (event) => {
 	const events = getEvents(message.events);
 	if (!events) return;
 
-	const operation = message.type === events.get
-		? "GET"
-		: message.type === events.set
-			? "SET"
-			: null;
+	const operation = message.type === events.get ? "GET" : message.type === events.set ? "SET" : null;
 
 	if (!operation) return;
 
-	chrome.runtime.sendMessage({
-		type: `UCM_${operation}`,
-		url: message.url,
-		...(operation === "SET" ? { cookies: message.cookies } : {})
-	}, (response) => {
-		const runtimeError = chrome.runtime.lastError?.message;
+	chrome.runtime.sendMessage(
+		{
+			type: `UCM_${operation}`,
+			url: message.url,
+			...(operation === "SET" ? { cookies: message.cookies } : {})
+		},
+		(response) => {
+			const runtimeError = chrome.runtime.lastError?.message;
 
-		const result = runtimeError
-			? {
-				type: "UCM_RESPONSE",
-				operation,
-				error: runtimeError
-			}
-			: response && typeof response === "object"
-				? response
-				: {
-					type: "UCM_RESPONSE",
-					operation,
-					error: "invalid_extension_response"
-				};
+			const result = runtimeError
+				? {
+						type: "UCM_RESPONSE",
+						operation,
+						error: runtimeError
+					}
+				: response && typeof response === "object"
+					? response
+					: {
+							type: "UCM_RESPONSE",
+							operation,
+							error: "invalid_extension_response"
+						};
 
-		window.postMessage({
-			...result,
-			type: events.response
-		}, event.origin);
-	});
+			window.postMessage(
+				{
+					...result,
+					type: events.response
+				},
+				event.origin
+			);
+		}
+	);
 });

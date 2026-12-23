@@ -17,15 +17,14 @@
 	"action": {
 		"default_icon": {
 			"16": "./assets/logo.png",
-			"24": "./assets/logo.png",
-			"32": "./assets/logo.png"
+			"48": "./assets/logo.png",
+			"128": "./assets/logo.png"
 		},
 		"default_title": "Undercraw Cookie Manager"
 	},
 	"icons": {
 		"16": "./assets/logo.png",
 		"48": "./assets/logo.png",
-		"128": "./assets/logo.png",
-		"256": "./assets/logo.png"
+		"128": "./assets/logo.png"
 	}
 }

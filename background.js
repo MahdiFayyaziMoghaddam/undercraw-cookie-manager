@@ -1,3 +1,7 @@
+// undercraw-cookie-manager background service worker
+// Bridges window.postMessage requests (relayed by content.js) to the Chrome Cookies API.
+// Handles UCM_GET (read cookies) and UCM_SET (set cookies) operations.
+
 const SET_COOKIE_OPTIONS = new Set([
 	"name",
 	"value",
@@ -12,10 +16,13 @@ const SET_COOKIE_OPTIONS = new Set([
 	"partitionKey"
 ]);
 
+// Returns true when `value` is a non-null, non-array object.
 function isPlainObject(value) {
 	return value !== null && typeof value === "object" && !Array.isArray(value);
 }
 
+// Validates and normalizes an http/https URL, returning its absolute href.
+// Throws `invalid_url` or `unsupported_url_protocol` on bad input.
 function validateUrl(value) {
 	if (typeof value !== "string" || !value.trim()) {
 		throw new Error("invalid_url");
@@ -36,6 +43,9 @@ function validateUrl(value) {
 	return url.href;
 }
 
+// Validates an array of cookie objects and picks out supported options.
+// Throws `invalid_cookies`, `invalid_cookie`, `invalid_cookie_name`,
+// `invalid_cookie_value`, or `unsupported_cookie_option:<key>`.
 function validateCookies(value) {
 	if (!Array.isArray(value)) {
 		throw new Error("invalid_cookies");
@@ -68,6 +78,7 @@ function validateCookies(value) {
 	});
 }
 
+// Reads all cookies for a URL via chrome.cookies.getAll.
 function getCookies(url) {
 	return new Promise((resolve, reject) => {
 		chrome.cookies.getAll({ url }, (cookies) => {
@@ -83,6 +94,7 @@ function getCookies(url) {
 	});
 }
 
+// Sets a single cookie via chrome.cookies.set.
 function setCookie(url, cookie) {
 	return new Promise((resolve, reject) => {
 		chrome.cookies.set({ ...cookie, url }, (result) => {
@@ -103,6 +115,8 @@ function setCookie(url, cookie) {
 	});
 }
 
+// Message entry point. Handles UCM_GET and UCM_SET, then sends a UCM_RESPONSE
+// back through sendResponse (async, so returns true to keep the channel open).
 chrome.runtime.onMessage.addListener((message, _, sendResponse) => {
 	if (!isPlainObject(message)) return false;
 
@@ -132,13 +146,15 @@ chrome.runtime.onMessage.addListener((message, _, sendResponse) => {
 		};
 	})()
 		.then(sendResponse)
-		.catch((error) => sendResponse({
-			type: "UCM_RESPONSE",
-			operation: type === "UCM_GET" ? "GET" : "SET",
-			...(type === "UCM_GET"
-				? { error: error instanceof Error ? error.message : "cookies_error" }
-				: { error: error instanceof Error ? error.message : "cookies_error" })
-		}));
+		.catch((error) =>
+			sendResponse({
+				type: "UCM_RESPONSE",
+				operation: type === "UCM_GET" ? "GET" : "SET",
+				...(type === "UCM_GET"
+					? { error: error instanceof Error ? error.message : "cookies_error" }
+					: { error: error instanceof Error ? error.message : "cookies_error" })
+			})
+		);
 
 	return true;
 });
