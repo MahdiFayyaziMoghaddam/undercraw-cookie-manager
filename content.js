@@ -28,19 +28,6 @@ function getEvents(value) {
 	return events;
 }
 
-function createRequestId() {
-	return globalThis.crypto?.randomUUID?.() || `ucm-${Date.now()}-${Math.random().toString(36).slice(2)}`;
-}
-
-function postResponse(targetOrigin, events, operation, requestId, result) {
-	window.postMessage({
-		type: events.response,
-		operation,
-		requestId,
-		...result
-	}, targetOrigin);
-}
-
 window.addEventListener("message", (event) => {
 	if (event.source !== window || event.origin !== ALLOWED_ORIGIN) return;
 
@@ -59,34 +46,30 @@ window.addEventListener("message", (event) => {
 
 	if (!operation) return;
 
-	const requestId = typeof message.requestId === "string" && message.requestId
-		? message.requestId
-		: createRequestId();
-
 	chrome.runtime.sendMessage({
 		type: `UCM_${operation}`,
 		url: message.url,
-		options: message.options,
-		cookie: message.cookie
+		...(operation === "SET" ? { cookies: message.cookies } : {})
 	}, (response) => {
 		const runtimeError = chrome.runtime.lastError?.message;
 
-		if (runtimeError) {
-			postResponse(event.origin, events, operation, requestId, {
-				success: false,
+		const result = runtimeError
+			? {
+				type: "UCM_RESPONSE",
+				operation,
 				error: runtimeError
-			});
-			return;
-		}
+			}
+			: response && typeof response === "object"
+				? response
+				: {
+					type: "UCM_RESPONSE",
+					operation,
+					error: "invalid_extension_response"
+				};
 
-		if (!response || typeof response !== "object") {
-			postResponse(event.origin, events, operation, requestId, {
-				success: false,
-				error: "invalid_extension_response"
-			});
-			return;
-		}
-
-		postResponse(event.origin, events, operation, requestId, response);
+		window.postMessage({
+			...result,
+			type: events.response
+		}, event.origin);
 	});
 });
