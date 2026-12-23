@@ -1,13 +1,3 @@
-const GET_COOKIE_OPTIONS = new Set([
-	"name",
-	"domain",
-	"path",
-	"secure",
-	"session",
-	"storeId",
-	"partitionKey"
-]);
-
 const SET_COOKIE_OPTIONS = new Set([
 	"name",
 	"value",
@@ -46,29 +36,41 @@ function validateUrl(value) {
 	return url.href;
 }
 
-function pickOptions(source, allowed) {
-	if (source === undefined) return {};
-
-	if (!isPlainObject(source)) {
-		throw new Error("invalid_options");
+function validateCookies(value) {
+	if (!Array.isArray(value) || value.length === 0) {
+		throw new Error("invalid_cookies");
 	}
 
-	const result = {};
-
-	for (const [key, value] of Object.entries(source)) {
-		if (!allowed.has(key)) {
-			throw new Error(`unsupported_cookie_option:${key}`);
+	return value.map((cookie) => {
+		if (!isPlainObject(cookie)) {
+			throw new Error("invalid_cookie");
 		}
 
-		result[key] = value;
-	}
+		if (typeof cookie.name !== "string" || !cookie.name) {
+			throw new Error("invalid_cookie_name");
+		}
 
-	return result;
+		if (typeof cookie.value !== "string") {
+			throw new Error("invalid_cookie_value");
+		}
+
+		const result = {};
+
+		for (const [key, option] of Object.entries(cookie)) {
+			if (!SET_COOKIE_OPTIONS.has(key)) {
+				throw new Error(`unsupported_cookie_option:${key}`);
+			}
+
+			result[key] = option;
+		}
+
+		return result;
+	});
 }
 
-function getCookies(url, options) {
+function getCookies(url) {
 	return new Promise((resolve, reject) => {
-		chrome.cookies.getAll({ ...options, url }, (cookies) => {
+		chrome.cookies.getAll({ url }, (cookies) => {
 			const error = chrome.runtime.lastError;
 
 			if (error) {
@@ -104,7 +106,7 @@ function setCookie(url, cookie) {
 chrome.runtime.onMessage.addListener((message, _, sendResponse) => {
 	if (!isPlainObject(message)) return false;
 
-	const { type, url, options, cookie } = message;
+	const { type, url, cookies } = message;
 
 	if (type !== "UCM_GET" && type !== "UCM_SET") return false;
 
@@ -112,36 +114,30 @@ chrome.runtime.onMessage.addListener((message, _, sendResponse) => {
 		const targetUrl = validateUrl(url);
 
 		if (type === "UCM_GET") {
-			const filters = pickOptions(options, GET_COOKIE_OPTIONS);
-			const cookies = await getCookies(targetUrl, filters);
-
+			const result = await getCookies(targetUrl);
 			return {
-				cookies,
-				cookieString: cookies.map(({ name, value }) => `${name}=${value}`).join("; ")
+				type: "UCM_RESPONSE",
+				operation: "GET",
+				cookies: result.map(({ name, value }) => `${name}=${value}`).join("; ")
 			};
 		}
 
-		if (!isPlainObject(cookie)) {
-			throw new Error("invalid_cookie");
-		}
+		const cookieList = validateCookies(cookies);
+		await Promise.all(cookieList.map((cookie) => setCookie(targetUrl, cookie)));
 
-		if (typeof cookie.name !== "string" || !cookie.name) {
-			throw new Error("invalid_cookie_name");
-		}
-
-		if (typeof cookie.value !== "string") {
-			throw new Error("invalid_cookie_value");
-		}
-
-		const cookieOptions = pickOptions(cookie, SET_COOKIE_OPTIONS);
-		const result = await setCookie(targetUrl, cookieOptions);
-
-		return { cookie: result };
+		return {
+			type: "UCM_RESPONSE",
+			operation: "SET",
+			error: null
+		};
 	})()
-		.then((data) => sendResponse({ success: true, ...data, error: null }))
+		.then(sendResponse)
 		.catch((error) => sendResponse({
-			success: false,
-			error: error instanceof Error ? error.message : "cookies_error"
+			type: "UCM_RESPONSE",
+			operation: type === "UCM_GET" ? "GET" : "SET",
+			...(type === "UCM_GET"
+				? { error: error instanceof Error ? error.message : "cookies_error" }
+				: { error: error instanceof Error ? error.message : "cookies_error" })
 		}));
 
 	return true;
