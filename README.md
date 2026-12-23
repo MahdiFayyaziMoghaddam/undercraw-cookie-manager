@@ -1,4 +1,8 @@
-# undercraw-cookie-manager
+<p align="center">
+  <img src="assets/icon.png" alt="undercraw-cookie-manager icon" width="160" height="160" />
+</p>
+
+<h1 align="center">undercraw-cookie-manager</h1>
 
 A lightweight Manifest V3 browser extension for getting and setting cookies for specific URLs through a local `window.postMessage` bridge.
 
