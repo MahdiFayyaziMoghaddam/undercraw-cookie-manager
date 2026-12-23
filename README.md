@@ -132,7 +132,7 @@ const requestId = crypto.randomUUID();
 
 function onMessage(event) {
   if (event.source !== window) return;
-  if (event.data?.type !== "UCM_RESPONSE" || event.data.operation !== "GET") return;
+  if (event.data?.type !== "UCM_RESPONSE" || event.data.operation !== "SET") return;
   if (event.data.requestId !== requestId) return;
 
   window.removeEventListener("message", onMessage);
