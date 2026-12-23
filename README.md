@@ -1,222 +1,388 @@
 <p align="center">
-  <img src="assets/icon.png" alt="undercraw-cookie-collector icon" width="160" height="160" />
+  <img src="assets/icon.png" alt="undercraw-cookie-manager icon" width="160" height="160" />
 </p>
 
-<h1 align="center">undercraw-cookie-collector</h1>
+<h1 align="center">undercraw-cookie-manager</h1>
 
 <p align="center">
-  A minimal Manifest V3 Chrome extension that lets a trusted local app on <code>http://localhost:3000</code> request cookies for any URL.
+  A lightweight Manifest V3 browser extension for getting and setting cookies for specific URLs through a configurable local message bridge.
 </p>
 
 <p align="center">
-  <sub>Local cookie bridge for development and proxy tooling. Not intended for untrusted pages.</sub>
+  <sub>Built for trusted local development tools. Cookie values are credentials: keep the bridge private.</sub>
 </p>
 
 ---
 
-## At a glance
+## Features
 
-|                    |                                                                    |
-| ------------------ | ------------------------------------------------------------------ |
-| **Manifest**       | MV3 (`manifest_version: 3`)                                        |
-| **Extension name** | `undercraw-cookie-collector` (v1.0)                                |
-| **Bridge origin**  | `http://localhost:3000/*` (content script match)                   |
-| **Request**        | `window.postMessage({ type: "UCC_REQUEST", url }, "*")`            |
-| **Response**       | `{ type: "UCC_RESPONSE", cookies: string, error: string \| null }` |
-| **Cookie format**  | `name=value; name2=value2` (or `""`)                               |
-
-## What it does
-
-Web pages cannot read cookies for other origins from JavaScript. This extension provides a narrow bridge:
-
-1. A page on `http://localhost:3000` posts a `UCC_REQUEST` with a target URL.
-2. The content script forwards the request to the background service worker.
-3. The service worker reads cookies with `chrome.cookies.getAll({ url })`.
-4. The result is posted back to the page as `UCC_RESPONSE`.
-
-**Use case:** local development tools or proxies that need to attach existing browser cookies to requests for a target site (with your explicit local setup).
+- Get cookies that apply to a specific URL.
+- Set cookies with Chrome's supported cookie attributes.
+- Receive complete cookie objects, including metadata.
+- Keep a convenient serialized `name=value; ...` cookie string when needed.
+- Customize request and response event names per message.
+- Correlate concurrent requests with `requestId`.
+- Structured success and error responses.
+- No dependencies, build step, or external server required.
 
 ## How it works
 
-### Components
+The extension injects a content script only into `http://localhost:3000/*`.
 
-| Path            | Purpose                                                                                                     |
-| --------------- | ----------------------------------------------------------------------------------------------------------- |
-| `manifest.json` | Declares permissions, host access, service worker, content script injection, and icon.                      |
-| `content.js`    | Runs on `http://localhost:3000/*` at `document_start`. Bridges page messages to extension runtime and back. |
-| `background.js` | MV3 service worker. Validates input, queries cookies, returns normalized results/errors.                    |
-
-### Flow
+1. Your local app sends a `UCM_GET` or `UCM_SET` message with `window.postMessage`.
+2. The content script validates the message origin and forwards it to the extension service worker.
+3. The service worker calls `chrome.cookies.getAll()` or `chrome.cookies.set()`.
+4. The content script posts a correlated response back to the local page.
 
 ```text
-localhost:3000 page
-        │  window.postMessage({ type: "UCC_REQUEST", url }, "*")
-        ▼
-   content.js  ── validates url ──┐
-        │                        │ invalid -> immediate UCC_RESPONSE (error: "invalid_url")
-        │ valid                  │
-        ▼                        │
-chrome.runtime.sendMessage({ type: "GET_COOKIES", url })
-        │
-        ▼
-   background.js (service worker)
-        │  chrome.cookies.getAll({ url })
-        ▼
-   { cookies, error }
-        │
-        ▼
-   content.js  ── normalizes runtime/API result
-        │  window.postMessage({ type: "UCC_RESPONSE", cookies, error }, "*")
-        ▼
-localhost:3000 page
+Local app (localhost:3000)
+       │
+       │ UCM_GET / UCM_SET
+       ▼
+   content.js
+       │ chrome.runtime.sendMessage
+       ▼
+  background.js
+       │
+       ├── chrome.cookies.getAll()
+       └── chrome.cookies.set()
+       │
+       ▼
+   content.js
+       │ UCM_GET_RESPONSE / UCM_SET_RESPONSE
+       ▼
+Local app (localhost:3000)
 ```
 
-## Quick start
-
-### Prerequisites
-
-- Chrome, Edge, or another Chromium-based browser with extension developer mode.
-- A local app served at `http://localhost:3000/*` (or update the content script `matches` in `manifest.json`).
-
-### Install (unpacked)
+## Installation
 
 1. Open `chrome://extensions` (or `edge://extensions`).
 2. Enable **Developer mode**.
-3. Click **Load unpacked**.
-4. Select this project folder.
-5. Confirm **undercraw-cookie-collector** is enabled.
+3. Select **Load unpacked**.
+4. Choose this repository directory.
+5. Open or refresh your app at `http://localhost:3000`.
 
-> No build step is required. After editing files, click **Reload** on the extension and refresh your localhost page.
+No build step is required. Reload the extension and refresh the local app after changing its files.
 
-## Usage
+## Quick start
 
-Send a request from page JavaScript running on `http://localhost:3000`:
+### Get cookies for a URL
 
 ```js
-window.postMessage(
-	{
-		type: "UCC_REQUEST",
-		url: "https://example.com/"
-	},
-	"*"
-);
+const requestId = crypto.randomUUID();
+
+function onMessage(event) {
+  if (event.source !== window) return;
+  if (event.data?.type !== "UCM_GET_RESPONSE") return;
+  if (event.data.requestId !== requestId) return;
+
+  window.removeEventListener("message", onMessage);
+
+  const { success, cookies, cookieString, error } = event.data;
+
+  if (!success) {
+    console.error("Cookie manager:", error);
+    return;
+  }
+
+  console.log("Cookie objects:", cookies);
+  console.log("Cookie header value:", cookieString);
+}
+
+window.addEventListener("message", onMessage);
+
+window.postMessage({
+  type: "UCM_GET",
+  requestId,
+  url: "https://example.com/",
+  options: {
+    name: "session"
+  }
+}, window.location.origin);
 ```
 
-Listen for the response:
+A successful GET response contains both the full cookie objects and a serialized cookie string:
 
 ```js
-window.addEventListener("message", (e) => {
-	if (e.data?.type !== "UCC_RESPONSE") return;
+{
+  type: "UCM_GET_RESPONSE",
+  requestId: "your-request-id",
+  success: true,
+  cookies: [
+    {
+      name: "session",
+      value: "abc123",
+      domain: "example.com",
+      path: "/",
+      secure: true,
+      httpOnly: true,
+      sameSite: "lax"
+    }
+  ],
+  cookieString: "session=abc123",
+  error: null
+}
+```
 
-	const { cookies, error } = e.data;
+### Set a cookie for a URL
 
-	if (error) {
-		console.error("Cookie bridge error:", error);
-		return;
-	}
+```js
+const requestId = crypto.randomUUID();
 
-	// Example: "session=abc123; csrftoken=xyz"
-	console.log("Cookies:", cookies);
+function onMessage(event) {
+  if (event.source !== window) return;
+  if (event.data?.type !== "UCM_SET_RESPONSE") return;
+  if (event.data.requestId !== requestId) return;
+
+  window.removeEventListener("message", onMessage);
+
+  if (!event.data.success) {
+    console.error("Cookie manager:", event.data.error);
+    return;
+  }
+
+  console.log("Cookie created or updated:", event.data.cookie);
+}
+
+window.addEventListener("message", onMessage);
+
+window.postMessage({
+  type: "UCM_SET",
+  requestId,
+  url: "https://example.com/",
+  cookie: {
+    name: "session",
+    value: "abc123",
+    path: "/",
+    secure: true,
+    httpOnly: true,
+    sameSite: "lax",
+    expirationDate: Math.floor(Date.now() / 1000) + 3600
+  }
+}, window.location.origin);
+```
+
+The response is sent only after Chrome finishes the cookie operation. It includes the resulting cookie object.
+
+## Promise helper
+
+This helper supports both operations, custom event names, and concurrent calls:
+
+```js
+const DEFAULT_EVENTS = {
+  get: "UCM_GET",
+  set: "UCM_SET",
+  getResponse: "UCM_GET_RESPONSE",
+  setResponse: "UCM_SET_RESPONSE"
+};
+
+function cookieManagerRequest(operation, payload, events = {}) {
+  const names = { ...DEFAULT_EVENTS, ...events };
+  const requestId = crypto.randomUUID();
+  const requestType = operation === "get" ? names.get : names.set;
+  const responseType = operation === "get"
+    ? names.getResponse
+    : names.setResponse;
+
+  return new Promise((resolve, reject) => {
+    const timeout = setTimeout(() => {
+      window.removeEventListener("message", onMessage);
+      reject(new Error("Cookie manager request timed out"));
+    }, 10000);
+
+    function onMessage(event) {
+      if (event.source !== window) return;
+      if (event.data?.type !== responseType) return;
+      if (event.data.requestId !== requestId) return;
+
+      clearTimeout(timeout);
+      window.removeEventListener("message", onMessage);
+
+      if (!event.data.success) {
+        reject(new Error(event.data.error || "Cookie manager request failed"));
+        return;
+      }
+
+      resolve(event.data);
+    }
+
+    window.addEventListener("message", onMessage);
+
+    window.postMessage({
+      ...payload,
+      type: requestType,
+      requestId,
+      events
+    }, window.location.origin);
+  });
+}
+
+// Get
+const result = await cookieManagerRequest("get", {
+  url: "https://example.com/",
+  options: { name: "session" }
+});
+
+// Set
+const updated = await cookieManagerRequest("set", {
+  url: "https://example.com/",
+  cookie: {
+    name: "theme",
+    value: "dark",
+    path: "/",
+    secure: true,
+    sameSite: "lax"
+  }
 });
 ```
 
-### Promise helper example
+## Custom event names
+
+Event names can be overridden on each request. The defaults remain available for requests that do not provide custom names.
 
 ```js
-function requestCookies(url) {
-	return new Promise((resolve) => {
-		function onMessage(e) {
-			if (e.data?.type !== "UCC_RESPONSE") return;
-			window.removeEventListener("message", onMessage);
-			resolve(e.data); // { type, cookies, error }
-		}
+const events = {
+  get: "MY_COOKIE_GET",
+  set: "MY_COOKIE_SET",
+  getResponse: "MY_COOKIE_GET_RESULT",
+  setResponse: "MY_COOKIE_SET_RESULT"
+};
 
-		window.addEventListener("message", onMessage);
-		window.postMessage({ type: "UCC_REQUEST", url }, "*");
-	});
-}
-
-const result = await requestCookies("https://example.com/");
-// result => { type: "UCC_RESPONSE", cookies: "name=value; ...", error: null }
+const result = await cookieManagerRequest("get", {
+  url: "https://example.com/"
+}, events);
 ```
 
-> **Note:** Responses do not include a request/correlation ID. If you send concurrent requests, handle them sequentially or add your own correlation layer in your app.
+All four event names must be strings containing uppercase letters, numbers, and underscores, and must start with a letter. Names are limited to 64 characters.
 
 ## API reference
 
-### Request
+### GET request
 
-| Field  | Type            | Required | Description                                                                                                                 |
-| ------ | --------------- | -------- | --------------------------------------------------------------------------------------------------------------------------- |
-| `type` | `"UCC_REQUEST"` | Yes      | Message type handled by `content.js`.                                                                                       |
-| `url`  | `string`        | Yes      | Absolute URL passed to `chrome.cookies.getAll({ url })`. Value is trimmed; empty/non-string values fail with `invalid_url`. |
+| Field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `type` | `string` | Yes | `UCM_GET` by default, or the configured `events.get`. |
+| `requestId` | `string` | No | Correlation ID returned unchanged. An ID is generated when omitted. |
+| `url` | `string` | Yes | Absolute HTTP or HTTPS URL used to select matching cookies. |
+| `options` | `object` | No | Optional filters supported by `chrome.cookies.getAll`. |
+| `events` | `object` | No | Optional custom event names. |
 
-### Response
+Supported GET options:
 
-| Field     | Type             | Description                                                                                                                                                               |
-| --------- | ---------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `type`    | `"UCC_RESPONSE"` | Response message type.                                                                                                                                                    |
-| `cookies` | `string`         | Serialized cookie pairs: `name=value; name2=value2`, or `""` if none/error. Includes **name and value only** (no domain, path, expiry, SameSite, Secure, HttpOnly flags). |
-| `error`   | `string \| null` | `null` on success; otherwise an error code or message.                                                                                                                    |
+- `name`
+- `domain`
+- `path`
+- `secure`
+- `session`
+- `storeId`
+- `partitionKey`
 
-### Error behavior
+### SET request
 
-| `error`                                    | When it happens                                                                                  | `cookies`                                       |
-| ------------------------------------------ | ------------------------------------------------------------------------------------------------ | ----------------------------------------------- |
-| `null`                                     | Cookies queried successfully                                                                     | Cookie string (may be `""` if no cookies match) |
-| `"invalid_url"`                            | `url` is missing, not a string, or empty after trimming (caught in content script or background) | `""`                                            |
-| API/runtime message (or `"cookies_error"`) | `chrome.runtime.lastError`, cookie API failure, or thrown exception                              | `""`                                            |
+| Field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `type` | `string` | Yes | `UCM_SET` by default, or the configured `events.set`. |
+| `requestId` | `string` | No | Correlation ID returned unchanged. An ID is generated when omitted. |
+| `url` | `string` | Yes | Absolute HTTP or HTTPS URL that determines the cookie's default host and security context. |
+| `cookie` | `object` | Yes | Cookie name, value, and optional attributes. |
+| `events` | `object` | No | Optional custom event names. |
 
-Always check `error` before using `cookies`.
+Supported SET cookie attributes:
 
-## Permissions and privacy
+| Attribute | Type | Description |
+| --- | --- | --- |
+| `name` | `string` | Cookie name. Required. |
+| `value` | `string` | Cookie value. Required. |
+| `domain` | `string` | Cookie domain. Defaults to the URL host. |
+| `path` | `string` | Cookie path. |
+| `secure` | `boolean` | Restrict the cookie to secure schemes. |
+| `httpOnly` | `boolean` | Prevent access from page JavaScript. |
+| `sameSite` | `string` | `no_restriction`, `lax`, `strict`, or `unspecified`. |
+| `expirationDate` | `number` | Expiration time in seconds since the Unix epoch. |
+| `storeId` | `string` | Cookie store identifier. |
+| `sameParty` | `boolean` | SameParty cookie attribute where supported. |
+| `partitionKey` | `object` | Cookie partition key where supported. |
 
-| Manifest entry                                         | Purpose                                                      |
-| ------------------------------------------------------ | ------------------------------------------------------------ |
-| `permissions: ["cookies"]`                             | Read cookies via the Chrome Cookies API.                     |
-| `host_permissions: ["<all_urls>"]`                     | Allow cookie lookups for requested target URLs across sites. |
-| `content_scripts.matches: ["http://localhost:3000/*"]` | Inject the bridge only on the configured local app pages.    |
-| `background.service_worker: "background.js"`           | Handle cookie requests in an MV3 service worker.             |
+The extension passes supported attributes to Chrome's Cookies API. Browser validation still applies. For example, `SameSite=None` generally requires `secure: true`.
 
-**Privacy notes:** The extension returns cookie data only when a `UCC_REQUEST` is received by the injected content script. It does not store, sync, or transmit data by itself. Treat returned cookies as sensitive and handle them securely in your local tooling.
+### Responses
 
-## Security notes and limitations
+GET success:
 
-> **Important:** This extension grants powerful cookie access to scripts running on the matched localhost page. Use only with a trusted local application.
+```js
+{
+  type: "UCM_GET_RESPONSE",
+  requestId: "get-1",
+  success: true,
+  cookies: [],
+  cookieString: "",
+  error: null
+}
+```
 
-- **Broad cookie access:** `cookies` + `<all_urls>` allows querying cookies for arbitrary URLs (including HttpOnly cookies exposed by `chrome.cookies`).
-- **Trust boundary:** Any script in the `http://localhost:3000/*` page context can request cookies for any URL.
-- **No request correlation:** Responses do not include a request ID; concurrent requests are ambiguous.
-- **Minimal message hardening:** `content.js` accepts `UCC_REQUEST` messages based on message shape/type and responds with `window.postMessage(..., "*")`.
-- **Metadata not included:** Response is only `name=value` pairs, not full cookie attributes/metadata.
-- **Fixed injection target:** The bridge is available only where the content script matches. Change `manifest.json` if your app runs on a different origin/port/path.
-- **No persistence:** No global mutable state is stored in the service worker.
+SET success:
 
-## Troubleshooting
+```js
+{
+  type: "UCM_SET_RESPONSE",
+  requestId: "set-1",
+  success: true,
+  cookie: {},
+  error: null
+}
+```
 
-| Symptom                                 | Likely cause                                                                                 | What to try                                                                          |
-| --------------------------------------- | -------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------ |
-| No `UCC_RESPONSE` received              | App not on `http://localhost:3000/*`, extension disabled, or page not refreshed after reload | Verify URL match, enable/reload extension, hard-refresh the page.                    |
-| `error: "invalid_url"`                  | `url` missing, not a string, or blank                                                        | Send a full, non-empty URL string (e.g. `https://example.com/`).                     |
-| `error` is set with empty `cookies`     | Cookie API/runtime failure                                                                   | Open extension details in `chrome://extensions` and inspect the service worker logs. |
-| `cookies` is `""` and `error` is `null` | No cookies matched the requested URL                                                         | Confirm you are logged into the target site and the URL scope is correct.            |
-| Code changes not applied                | Extension/page still running old code                                                        | Reload the unpacked extension and refresh the localhost page.                        |
+Error:
+
+```js
+{
+  type: "UCM_SET_RESPONSE",
+  requestId: "set-1",
+  success: false,
+  error: "invalid_url"
+}
+```
+
+Possible errors include `invalid_url`, `unsupported_url_protocol`, `invalid_options`, `invalid_cookie`, `invalid_cookie_name`, `invalid_cookie_value`, `cookie_not_set`, and Chrome runtime/API error messages.
+
+## Permissions and security
+
+| Manifest permission | Purpose |
+| --- | --- |
+| `cookies` | Read and set browser cookies through the extension API. |
+| `<all_urls>` | Allow cookie operations for URLs beyond the local app's origin. |
+| `http://localhost:3000/*` | Restrict content-script injection to the configured local app. |
+
+**Treat cookie data as authentication credentials.** This extension can access HttpOnly cookies and other sensitive cookie metadata through the privileged extension API.
+
+- Only use the bridge with a local application you control.
+- Do not expose the local app or its bridge to untrusted users or network interfaces.
+- Do not log, publish, or send cookie values to third parties.
+- The content script accepts messages only from the configured localhost origin and the same window.
+- Change the content-script match and `ALLOWED_ORIGIN` together if you use another local origin.
+
+The extension does not store or transmit cookies to a remote service. Cookie operations are performed locally by the browser.
 
 ## Project structure
 
 ```text
 .
-├─ assets/              # Project assets
-├─ background.js        # Service worker: cookie lookup + error handling
-├─ content.js           # localhost bridge: window <-> runtime messaging
-└─ manifest.json        # Extension manifest (MV3)
+├── assets/
+│   ├── icon.png
+│   └── logo.png
+├── background.js
+├── content.js
+├── manifest.json
+└── README.md
 ```
 
-## Development notes
+## Development
 
-- **Stack:** Plain JavaScript, Chrome Extension Manifest V3 (no bundler/build step).
-- **Manual checks to run after changes:**
-  - Valid target URL with existing cookies: returns expected `cookies`, `error: null`.
-  - Missing/blank/invalid `url`: returns `{ cookies: "", error: "invalid_url" }`.
-  - Runtime/API failure path: returns a response with `cookies: ""` and non-null `error` (no silent hang).
-- **When changing the local app URL/port:** update `content_scripts[0].matches` in `manifest.json`.
+- **Platform:** Chrome Extension Manifest V3.
+- **Language:** Vanilla JavaScript.
+- **Dependencies:** None.
+- **Build:** Not required.
+
+After editing the extension, reload it from `chrome://extensions` and refresh the local app tab.
+
+For API details, see the [Chrome Cookies API documentation](https://developer.chrome.com/docs/extensions/reference/api/cookies).
