@@ -118,7 +118,7 @@ chrome.runtime.onMessage.addListener((message, _, sendResponse) => {
 			return {
 				type: "UCM_RESPONSE",
 				operation: "GET",
-				cookies: result.map(({ name, value }) => `${name}=${value}`).join("; ")
+				cookies: result
 			};
 		}
 
