@@ -37,7 +37,7 @@ function validateUrl(value) {
 }
 
 function validateCookies(value) {
-	if (!Array.isArray(value) || value.length === 0) {
+	if (!Array.isArray(value)) {
 		throw new Error("invalid_cookies");
 	}
 
